@@ -101,7 +101,7 @@ url = "https://proxy.example.com:9090"
 secret = "hunter2"
 
 [ui]
-test_url = "http://www.gstatic.com/generate_204"
+test_url = "https://www.gstatic.com/generate_204"   # fallback; groups' own `url` wins
 test_timeout_ms = 5000
 log_buffer = 2000                       # in-memory log line cap
 traffic_history = 500                   # sparkline samples

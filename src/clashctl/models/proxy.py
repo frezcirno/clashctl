@@ -21,6 +21,9 @@ class Proxy(ClashModel):
     udp: Optional[bool] = None
     all: Optional[List[str]] = None
     now: Optional[str] = None
+    # mihomo groups report their configured health-check `url` here. A
+    # Selector left at mihomo's default URL sends "" instead.
+    test_url: Optional[str] = None
 
     @field_validator("proxy_type", mode="before")
     @classmethod

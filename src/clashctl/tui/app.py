@@ -267,7 +267,9 @@ class ClashCtlApp(App[None]):
         if self._main_screen is not None:
             self._main_screen.refresh_proxies()
 
-        test_url = self.app_config.ui.test_url
+        # Probe with the group's own health-check URL so results land in the
+        # same per-URL history mihomo uses; fall back to ui.test_url.
+        test_url = group.test_url or self.app_config.ui.test_url
         timeout_ms = self.app_config.ui.test_timeout_ms
         sem = asyncio.Semaphore(8)
 

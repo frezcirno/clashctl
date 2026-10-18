@@ -207,6 +207,14 @@ def test_proxy_optional_fields(data: dict) -> None:
         assert p.all == data["all"]
 
 
+def test_proxy_group_test_url() -> None:
+    p = Proxy.model_validate_json(
+        '{"type": "URLTest", "all": ["A"], "testUrl": "https://cp.cloudflare.com"}'
+    )
+    assert p.test_url == "https://cp.cloudflare.com"
+    assert Proxy.model_validate({"type": "Shadowsocks"}).test_url is None
+
+
 # --- JSON fastpath enum coercion (regressions) -----------------------------
 
 

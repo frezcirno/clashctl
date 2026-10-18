@@ -90,7 +90,9 @@ class SortsConfig(_StrictModel):
 
 
 class UiConfig(_StrictModel):
-    test_url: str = "http://www.gstatic.com/generate_204"
+    # Fallback only: latency tests use the group's own `testUrl` when the
+    # core reports one. Matches mihomo's built-in default (C.DefaultTestURL).
+    test_url: str = "https://www.gstatic.com/generate_204"
     test_timeout_ms: int = 5000
     log_buffer: int = 2000
     traffic_history: int = 500
