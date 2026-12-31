@@ -6,6 +6,7 @@ first (sorted by frequency descending), then the rest alphabetically.
 Bindings:
 - `t` triggers a latency test of the focused group's normal members.
 - `enter` on a Selector member sends a switch request to the App.
+- `p` pins a node in a selector with an automatic fallback, `u` resumes it.
 - `s` / `shift+s` cycle the member sort key.
 
 The widget never talks to the network. It posts `TestLatencyRequest`
@@ -63,6 +64,8 @@ class ProxyTreeView(Tree[_NodeTag]):
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("p", "pin", "Pin"),
+        Binding("u", "unpin", "Auto"),
         Binding("t", "test_latency", "Test latency"),
         Binding("s", "next_sort", "Sort →"),
         Binding("shift+s", "prev_sort", "Sort ←"),
@@ -121,10 +124,7 @@ class ProxyTreeView(Tree[_NodeTag]):
                 target_line = grp_node.line
             elif isinstance(cursor, _MemberTag) and cursor.group == tag.name:
                 for m_node in grp_node.children:
-                    if (
-                        isinstance(m_node.data, _MemberTag)
-                        and m_node.data.name == cursor.name
-                    ):
+                    if isinstance(m_node.data, _MemberTag) and m_node.data.name == cursor.name:
                         target_line = m_node.line
                         break
         if target_line is not None and target_line >= 0:
@@ -139,16 +139,24 @@ class ProxyTreeView(Tree[_NodeTag]):
             group = self._state.proxies.get(name)
             if group is None:
                 continue
+            auto = self._state.proxies.auto_fallback(group)
+            pinned = bool(auto and group.now in (auto.all or ()))
             grp_node = self.root.add(
-                self._group_label(name, group),
+                self._group_label(name, group, auto, pinned),
                 data=_GroupTag(name),
                 expand=False,
                 allow_expand=True,
             )
-            members = self._sorted_members(group)
+            members = self._sorted_members(group, auto)
             for m_name, m_proxy in members:
                 grp_node.add_leaf(
-                    self._member_label(name, m_name, m_proxy, current=group.now),
+                    self._member_label(
+                        m_name,
+                        m_proxy,
+                        current=group.now,
+                        pinned=pinned,
+                        test_url=(auto or group).test_url,
+                    ),
                     data=_MemberTag(group=name, name=m_name),
                 )
 
@@ -166,7 +174,7 @@ class ProxyTreeView(Tree[_NodeTag]):
 
         return sorted(groups, key=key)
 
-    def _sorted_members(self, group: Proxy) -> list[tuple[str, Proxy]]:
+    def _sorted_members(self, group: Proxy, auto: Proxy | None) -> list[tuple[str, Proxy]]:
         if group.all is None or self._state.proxies is None:
             return []
         items: list[tuple[str, Proxy]] = []
@@ -174,18 +182,25 @@ class ProxyTreeView(Tree[_NodeTag]):
             m = self._state.proxies.get(member_name)
             if m is not None:
                 items.append((member_name, m))
-        return self._sort.apply(items)
+        if auto:
+            # Keep the way back to automatic routing visible above the nodes.
+            return items[:1] + self._sort.apply(items[1:], auto.test_url)
+        return self._sort.apply(items, group.test_url)
 
     # --- label rendering --------------------------------------------------
 
-    def _group_label(self, name: str, group: Proxy) -> Text:
-        n_members = len(group.all or [])
+    def _group_label(self, name: str, group: Proxy, auto: Proxy | None, pinned: bool) -> Text:
+        n_members = len((auto or group).all or [])
         parts = [
             Text(name, style="bold white"),
             Text(f"  {group.proxy_type.value}", style="cyan"),
             Text(f"  ({n_members})", style="dim"),
         ]
-        if group.now:
+        if pinned:
+            parts.append(Text(f"  📌 {group.now}", style="bold yellow"))
+        elif auto and auto.now:
+            parts.append(Text(f"  AUTO → {auto.now}", style="green"))
+        elif group.now:
             parts.append(Text(f"  → {group.now}", style="green"))
         if self._state.testing_group == name:
             parts.append(Text("  (testing…)", style="yellow"))
@@ -193,10 +208,11 @@ class ProxyTreeView(Tree[_NodeTag]):
 
     def _member_label(
         self,
-        group_name: str,
         name: str,
         proxy: Proxy,
         current: str | None,
+        pinned: bool,
+        test_url: str | None,
     ) -> Text:
         is_current = name == current
         name_style = "bold green" if is_current else "white"
@@ -204,8 +220,10 @@ class ProxyTreeView(Tree[_NodeTag]):
             Text(name, style=name_style),
             Text(f"  {proxy.proxy_type.value}", style="dim"),
         ]
+        if pinned and is_current:
+            parts.insert(0, Text("📌 ", style="bold yellow"))
         if proxy.proxy_type.is_normal():
-            d = proxy.latest_delay
+            d = proxy.delay_for(test_url)
             color = latency_color(d)
             if d is None:
                 txt = "  ?"
@@ -217,6 +235,47 @@ class ProxyTreeView(Tree[_NodeTag]):
         return Text.assemble(*parts)
 
     # --- bindings --------------------------------------------------------
+
+    def action_pin(self) -> None:
+        self._set_pin(True)
+
+    def action_unpin(self) -> None:
+        self._set_pin(False)
+
+    def _set_pin(self, pin: bool) -> None:
+        node = self.cursor_node
+        proxies = self._state.proxies
+        if node is None or node.data is None or proxies is None:
+            return
+        tag = node.data
+        name = tag.group if isinstance(tag, _MemberTag) else tag.name
+        group = proxies.get(name)
+        if group is None:
+            return
+        auto = proxies.auto_fallback(group)
+        if auto is None or not group.all:
+            self.notify("Choose a selector with an automatic fallback.", severity="warning")
+            return
+
+        auto_name = group.all[0]
+        target = auto_name
+        if pin:
+            # On the heading or AUTO row, freeze the currently active exit.
+            selected = tag.name if isinstance(tag, _MemberTag) else group.now
+            candidate = auto.now if selected == auto_name else selected
+            proxy = proxies.get(candidate) if candidate else None
+            if (
+                not candidate
+                or candidate not in (auto.all or ())
+                or proxy is None
+                or proxy.all is not None
+                or proxy.proxy_type.is_group()
+                or proxy.proxy_type.is_built_in()
+            ):
+                self.notify("Choose a concrete proxy to pin.", severity="warning")
+                return
+            target = candidate
+        self.post_message(ApplySelectionRequest(name, target))
 
     def action_test_latency(self) -> None:
         # Allow `t` whether the cursor is on a group or a member of one.

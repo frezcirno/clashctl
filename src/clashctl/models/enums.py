@@ -17,6 +17,8 @@ class ProxyType(StrEnum):
     LoadBalance = "LoadBalance"
     Shadowsocks = "Shadowsocks"
     Vmess = "Vmess"
+    Vless = "Vless"
+    AnyTLS = "AnyTLS"
     ShadowsocksR = "ShadowsocksR"
     Http = "Http"
     Snell = "Snell"
@@ -50,6 +52,8 @@ class ProxyType(StrEnum):
         return self in {
             ProxyType.Shadowsocks,
             ProxyType.Vmess,
+            ProxyType.Vless,
+            ProxyType.AnyTLS,
             ProxyType.ShadowsocksR,
             ProxyType.Http,
             ProxyType.Snell,

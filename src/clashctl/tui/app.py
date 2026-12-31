@@ -311,7 +311,8 @@ class ClashCtlApp(App[None]):
 
         # Probe with the group's own health-check URL so results land in the
         # same per-URL history mihomo uses; fall back to ui.test_url.
-        test_url = group.test_url or self.app_config.ui.test_url
+        check = proxies.auto_fallback(group) or group
+        test_url = check.test_url or self.app_config.ui.test_url
         timeout_ms = self.app_config.ui.test_timeout_ms
         sem = asyncio.Semaphore(8)
 
@@ -323,7 +324,7 @@ class ClashCtlApp(App[None]):
             async with sem:
                 # Failure surfaces as delay=0 in the next /proxies refresh.
                 with contextlib.suppress(ClashError):
-                    await self.clash.delay(name, test_url, timeout_ms)
+                    await self.clash.delay(name, test_url, timeout_ms, check.expected_status)
 
         try:
             await asyncio.gather(*(_one(n) for n in group.all))
@@ -344,6 +345,7 @@ class ClashCtlApp(App[None]):
             await self.clash.select(group, proxy)
         except ClashError as e:
             self.post_message(NetworkError("select", str(e)))
+            self.notify("Proxy selection failed. Check Status for details.", severity="error")
             return
         try:
             fresh = await self.clash.proxies()

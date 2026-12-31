@@ -15,6 +15,11 @@ class History(ClashModel):
     delay: int
 
 
+class ProbeResult(ClashModel):
+    alive: bool = True
+    history: Optional[List[History]] = None
+
+
 class Proxy(ClashModel):
     proxy_type: ProxyType = Field(alias="type")
     history: List[History] = Field(default_factory=list)
@@ -24,6 +29,8 @@ class Proxy(ClashModel):
     # mihomo groups report their configured health-check `url` here. A
     # Selector left at mihomo's default URL sends "" instead.
     test_url: Optional[str] = None
+    expected_status: Optional[str] = Field(default=None, coerce_numbers_to_str=True)
+    extra: Optional[Dict[str, ProbeResult]] = None
 
     @field_validator("proxy_type", mode="before")
     @classmethod
@@ -40,7 +47,16 @@ class Proxy(ClashModel):
     def latest_delay(self) -> Optional[int]:
         if not self.history:
             return None
-        return self.history[0].delay
+        return self.history[-1].delay
+
+    def delay_for(self, url: Optional[str]) -> Optional[int]:
+        """A shared node can pass one service's check and fail another's."""
+        if not url or self.extra is None:
+            return self.latest_delay
+        result = self.extra.get(url)
+        if result is None or not result.history:
+            return None
+        return result.history[-1].delay if result.alive else 0
 
 
 class Proxies(RootModel[Dict[str, Proxy]]):
@@ -65,6 +81,20 @@ class Proxies(RootModel[Dict[str, Proxy]]):
 
     def get(self, name: str) -> Optional[Proxy]:
         return self.root.get(name)
+
+    def auto_fallback(self, group: Proxy) -> Optional[Proxy]:
+        """Recognize selectors whose first member checks the same concrete nodes."""
+        if not group.proxy_type.is_selector() or not group.all:
+            return None
+        auto = self.get(group.all[0])
+        if (
+            auto
+            and auto.proxy_type is ProxyType.Fallback
+            and auto.all
+            and auto.all == group.all[1:]
+        ):
+            return auto
+        return None
 
     def groups(self) -> Iterator[Tuple[str, Proxy]]:
         for n, p in self.root.items():

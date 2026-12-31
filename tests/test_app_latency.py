@@ -11,9 +11,13 @@ class _FakeClash:
     def __init__(self, proxies: Proxies) -> None:
         self._proxies = proxies
         self.urls: list[str] = []
+        self.expected: list[str | None] = []
 
-    async def delay(self, proxy: str, test_url: str, timeout_ms: int) -> None:
+    async def delay(
+        self, proxy: str, test_url: str, timeout_ms: int, expected: str | None = None
+    ) -> None:
         self.urls.append(test_url)
+        self.expected.append(expected)
 
     async def proxies(self) -> Proxies:
         return self._proxies
@@ -44,3 +48,28 @@ async def test_latency_probe_uses_group_test_url(group_url: str | None, expected
     await app._test_group_latency("G")
 
     assert fake.urls == [expected, expected]
+    assert fake.expected == [None, None]
+
+
+async def test_pinned_selector_probes_all_leaves_with_service_status() -> None:
+    proxies = Proxies.model_validate(
+        {
+            "G": {"type": "Selector", "all": ["AUTO", "A", "B"], "now": "B"},
+            "AUTO": {
+                "type": "Fallback",
+                "all": ["A", "B"],
+                "now": "A",
+                "testUrl": "https://example.org/test",
+                "expectedStatus": "200",
+            },
+            "A": {"type": "AnyTLS"},
+            "B": {"type": "VLESS"},
+        }
+    )
+    app = ClashCtlApp(AppConfig())
+    fake = _FakeClash(proxies)
+    app.clash = fake  # type: ignore[assignment]
+    app.state.proxies = proxies
+    await app._test_group_latency("G")
+    assert fake.urls == ["https://example.org/test"] * 2
+    assert fake.expected == ["200", "200"]

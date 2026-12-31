@@ -92,6 +92,15 @@ async def test_delay(clash: Clash) -> None:
     await clash.aclose()
 
 
+async def test_delay_forwards_expected_status() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["expected"] == "200"
+        return httpx.Response(200, json={"delay": 64})
+
+    async with _make_client(httpx.MockTransport(handler)) as client:
+        await client.delay("A", "https://example.org", 3000, "200")
+
+
 async def test_close_connection_endpoints(clash: Clash) -> None:
     await clash.close_connection("abc-123")
     await clash.close_all_connections()

@@ -80,9 +80,7 @@ async def test_proxy_tree_mounts_with_groups(state_with_proxies: AppState) -> No
         await pilot.pause()
         tree = app.query_one(ProxyTreeView)
         assert tree.root is not None
-        group_names = {
-            n.data.name for n in tree.root.children if isinstance(n.data, _GroupTag)
-        }
+        group_names = {n.data.name for n in tree.root.children if isinstance(n.data, _GroupTag)}
         # Built-ins (DIRECT/REJECT) are not groups; raw proxies (JP-1) aren't either.
         assert group_names == {"GLOBAL", "Auto", "Manual"}
 
@@ -100,9 +98,7 @@ async def test_proxy_tree_expands_to_show_members(state_with_proxies: AppState) 
         )
         manual.expand()
         await pilot.pause()
-        member_names = {
-            c.data.name for c in manual.children if isinstance(c.data, _MemberTag)
-        }
+        member_names = {c.data.name for c in manual.children if isinstance(c.data, _MemberTag)}
         assert member_names == {"JP-1", "US-1", "DIRECT"}
 
 
@@ -118,9 +114,7 @@ async def test_groups_ordered_by_rule_frequency() -> None:
         await pilot.pause()
         tree = app.query_one(ProxyTreeView)
         assert tree.root is not None
-        order = [
-            n.data.name for n in tree.root.children if isinstance(n.data, _GroupTag)
-        ]
+        order = [n.data.name for n in tree.root.children if isinstance(n.data, _GroupTag)]
         # Auto (10) before GLOBAL (3) before Manual (no freq → alphabetical at end).
         assert order.index("Auto") < order.index("GLOBAL")
         assert order.index("GLOBAL") < order.index("Manual")
@@ -240,9 +234,7 @@ async def test_enter_on_urltest_member_does_nothing(
         tree = app.query_one(ProxyTreeView)
         assert tree.root is not None
         auto = next(
-            n
-            for n in tree.root.children
-            if isinstance(n.data, _GroupTag) and n.data.name == "Auto"
+            n for n in tree.root.children if isinstance(n.data, _GroupTag) and n.data.name == "Auto"
         )
         auto.expand()
         await pilot.pause()
@@ -323,3 +315,83 @@ def test_module_imports_in_no_event_loop() -> None:
     # If anything top-level invoked asyncio.get_event_loop, this would raise.
     asyncio.new_event_loop().close()
     from clashctl.tui.widgets import proxy_tree as pt  # noqa: F401
+
+
+async def test_pin_and_auto_follow_confirmed_selection_across_refreshes() -> None:
+    state = AppState()
+    old = {"time": "2024-01-01T00:00:00Z", "delay": 12}
+    new = {"time": "2024-01-01T00:01:00Z", "delay": 99}
+    url = "https://example.org/test"
+    proxies = Proxies.model_validate(
+        {
+            "CLAUDE": {"type": "Selector", "all": ["CLAUDE-AUTO", "A", "B"], "now": "CLAUDE-AUTO"},
+            "CLAUDE-AUTO": {"type": "Fallback", "all": ["A", "B"], "now": "A", "testUrl": url},
+            "A": {"type": "AnyTLS", "extra": {url: {"alive": True, "history": [old, new]}}},
+            "B": {
+                "type": "Vless",
+                "history": [old],
+                "extra": {url: {"alive": False, "history": [old]}},
+            },
+        }
+    )
+    state.apply_proxies(proxies)
+    posted: list[tuple[str, str]] = []
+
+    class _Capture(_Harness):
+        def on_apply_selection_request(self, msg: ApplySelectionRequest) -> None:
+            posted.append((msg.group, msg.proxy))
+
+    app = _Capture(state)
+    async with app.run_test() as pilot:
+        tree = app.query_one(ProxyTreeView)
+        tree.focus()
+        group = tree.root.children[0]
+        group.expand()
+        await pilot.pause()
+        assert "AUTO → A" in group.label.plain
+        auto, first, second = group.children
+        assert "CLAUDE-AUTO" in auto.label.plain
+        assert "99ms" in first.label.plain
+        assert "✕" in second.label.plain
+        tree.move_cursor(group)
+        await pilot.press("p")
+        assert posted == [("CLAUDE", "A")]
+        tree.move_cursor(second)
+        await pilot.press("p")
+        assert posted[-1] == ("CLAUDE", "B")
+        assert "📌" not in group.label.plain
+
+        # Mihomo still selects the offline node. The automatic group is independent.
+        proxies["CLAUDE"].now = "B"
+        tree.refresh_content()
+        await pilot.pause()
+        group = tree.root.children[0]
+        assert "📌 B" in group.label.plain
+        assert "📌 B" in group.children[2].label.plain
+        assert tree.cursor_node is group.children[2]
+        await pilot.press("u")
+        assert posted[-1] == ("CLAUDE", "CLAUDE-AUTO")
+        proxies["CLAUDE"].now = "CLAUDE-AUTO"
+        tree.refresh_content()
+        await pilot.pause()
+        assert "AUTO → A" in tree.root.children[0].label.plain
+        assert "📌" not in tree.root.children[0].label.plain
+
+
+async def test_pin_does_not_change_unrelated_groups(state_with_proxies: AppState) -> None:
+    posted: list[str] = []
+
+    class _Capture(_Harness):
+        def on_apply_selection_request(self, msg: ApplySelectionRequest) -> None:
+            posted.append(msg.group)
+
+    app = _Capture(state_with_proxies)
+    async with app.run_test() as pilot:
+        tree = app.query_one(ProxyTreeView)
+        tree.focus()
+        for group in tree.root.children:
+            group.expand()
+            await pilot.pause()
+            tree.move_cursor(group.children[0])
+            await pilot.press("p", "u")
+        assert posted == []

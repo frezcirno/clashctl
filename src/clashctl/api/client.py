@@ -154,11 +154,16 @@ class Clash:
             json={"name": proxy},
         )
 
-    async def delay(self, proxy: str, test_url: str, timeout_ms: int) -> Delay:
+    async def delay(
+        self, proxy: str, test_url: str, timeout_ms: int, expected: str | None = None
+    ) -> Delay:
         """Probe a single proxy's latency. Raises on connection failure."""
+        params = {"url": test_url, "timeout": str(timeout_ms)}
+        if expected:
+            params["expected"] = expected
         r = await self._request(
             "GET",
             f"proxies/{quote(proxy, safe='')}/delay",
-            params={"url": test_url, "timeout": timeout_ms},
+            params=params,
         )
         return Delay.model_validate_json(r.content)

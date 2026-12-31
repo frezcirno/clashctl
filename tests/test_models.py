@@ -119,6 +119,27 @@ def test_proxies_iteration_helpers() -> None:
     assert selectors == {"GLOBAL", "Manual"}  # Auto is URLTest
 
 
+def test_shared_node_uses_latest_sample_for_each_service() -> None:
+    old = {"time": "2024-01-01T00:00:00Z", "delay": 50}
+    new = {"time": "2024-01-01T00:01:00Z", "delay": 80}
+    node = Proxy.model_validate(
+        {
+            "type": "AnyTLS",
+            "history": [old, new],
+            "extra": {
+                "claude": {"alive": False, "history": [old]},
+                "gemini": {"alive": True, "history": [old, {**new, "delay": 90}]},
+                "chatgpt": {"alive": True, "history": None},
+            },
+        }
+    )
+    assert node.delay_for(None) == 80
+    assert node.delay_for("claude") == 0
+    assert node.delay_for("gemini") == 90
+    assert node.delay_for("chatgpt") is None
+    assert node.delay_for("other") is None
+
+
 def test_proxy_history_datetime() -> None:
     raw = _load("proxies.json")
     assert isinstance(raw, dict)

@@ -90,14 +90,14 @@ class ProxySort:
             self.by = by
             self.order = Order.Asc
 
-    def key(self, item: tuple[str, Proxy]) -> tuple[Any, ...]:
+    def key(self, item: tuple[str, Proxy], test_url: str | None = None) -> tuple[Any, ...]:
         name, proxy = item
         if self.by is ProxySortBy.Name:
             primary: Any = name
         elif self.by is ProxySortBy.Type:
             primary = proxy.proxy_type.value
         else:  # Delay
-            d = proxy.latest_delay
+            d = proxy.delay_for(test_url)
             # Push 0-delay (failed) and None (untested) to the end of asc lists.
             if d is None:
                 primary = (2, 0)
@@ -108,8 +108,10 @@ class ProxySort:
         # Tie-break by name so output is stable.
         return (primary, name)
 
-    def apply(self, items: Iterable[tuple[str, Proxy]]) -> list[tuple[str, Proxy]]:
-        return _ordered(list(items), self.key, self.order)
+    def apply(
+        self, items: Iterable[tuple[str, Proxy]], test_url: str | None = None
+    ) -> list[tuple[str, Proxy]]:
+        return _ordered(list(items), lambda item: self.key(item, test_url), self.order)
 
 
 # --- RuleSort --------------------------------------------------------------
