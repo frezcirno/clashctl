@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import sys
 import threading
 from typing import TYPE_CHECKING, ClassVar
 
@@ -36,6 +37,7 @@ from clashctl.tui.poller import Poller
 from clashctl.tui.screens import MainScreen, ServerSelectScreen
 
 if TYPE_CHECKING:
+    from textual.driver import Driver
     from textual.worker import Worker
 
 
@@ -65,6 +67,19 @@ class ClashCtlApp(App[None]):
         self.clash: Clash | None = None
         self._poller_worker: Worker[None] | None = None
         self._main_screen: MainScreen | None = None
+        self._shutdown_lock = threading.Lock()
+        self._force_exit_armed = False
+
+    def get_driver_class(self) -> type[Driver]:
+        driver_cls = super().get_driver_class()
+        if sys.platform != "win32":
+            from textual.drivers.linux_driver import LinuxDriver
+
+            if driver_cls is LinuxDriver:
+                from clashctl.tui.driver import HangupSafeLinuxDriver
+
+                return HangupSafeLinuxDriver
+        return driver_cls
 
     async def on_mount(self) -> None:
         self._main_screen = MainScreen(self.state)
@@ -173,12 +188,39 @@ class ClashCtlApp(App[None]):
             self.clash = None
         self.exit()
 
-    def _arm_force_exit(self) -> None:
+    def request_shutdown(self, *, terminal_lost: bool = False) -> None:
+        """Trigger clean shutdown from any thread (e.g. PTY hangup or signal)."""
+        self._arm_force_exit(restore_terminal=not terminal_lost)
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._schedule_quit_worker)
+                return
+        with contextlib.suppress(Exception):
+            self.exit()
+
+    def _schedule_quit_worker(self) -> None:
+        if self._exit:
+            return
+        self.run_worker(
+            self.action_quit(),
+            group="shutdown",
+            exclusive=True,
+            description="shutdown",
+        )
+
+    def _arm_force_exit(self, *, restore_terminal: bool = True) -> None:
+        with self._shutdown_lock:
+            if self._force_exit_armed:
+                return
+            self._force_exit_armed = True
+
         def _force_exit() -> None:
-            # Best-effort terminal restore so the user's shell isn't left
-            # in alt-screen / raw mode after a hard exit.
-            with contextlib.suppress(Exception):
-                self._driver.stop_application_mode()  # type: ignore[union-attr]
+            if restore_terminal:
+                # Best-effort terminal restore so the user's shell isn't left
+                # in alt-screen / raw mode after a hard exit.
+                with contextlib.suppress(Exception):
+                    self._driver.stop_application_mode()  # type: ignore[union-attr]
             os._exit(0)
 
         timer = threading.Timer(self._FORCE_EXIT_AFTER_SECS, _force_exit)
